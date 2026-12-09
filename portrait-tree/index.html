@@ -906,12 +906,21 @@ function makeCharacterCanvas(base, box, frac){
   // frac = 取景：0.35 只留脸，0.62 头+肩（默认），1.0 连上身
   const f = clamp(frac, 0.25, 1);
   const slim = bh > bw*1.8 ? 0.70 : 1;      // 全身照按比例收一点，别把腿框进来
-  let chh = clamp(bh * f * slim, bh*0.24, bh*0.95);
-  let cw  = chh * 0.82;
-  if (cw > bw*1.45) cw = bw*1.45;
-
-  const cx = prof.headCx;
-  const cy = box.minY + chh/2 - bh*0.02;
+  let chh, cw, cx, cy;
+  if (bw > bh*1.02){
+    // 宽幅 / 俯脸特写（宠物、大头照）：主体本来就已经占满画面，直接取整个 bbox，
+    // 再按 62% 二次裁切只会把脸切掉一半
+    chh = bh;
+    cw  = bw;
+    cx  = (box.minX + box.maxX) / 2;
+    cy  = (box.minY + box.maxY) / 2;
+  } else {
+    chh = clamp(bh * f * slim, bh*0.24, bh*0.95);
+    cw  = chh * 0.82;
+    if (cw > bw*1.45) cw = bw*1.45;
+    cx  = prof.headCx;
+    cy  = box.minY + chh/2 - bh*0.02;
+  }
   const x = clamp(cx-cw/2, 0, Math.max(0, w-cw));
   const y = clamp(cy-chh/2, 0, Math.max(0, h-chh));
   const cwI = Math.round(Math.min(cw, w)), chI = Math.round(Math.min(chh, h));
@@ -1604,7 +1613,10 @@ function setCharacterTexture(canvas, aspect, isPhoto){
     if (photoMat) photoMat.dispose();
     photoMat = new THREE.MeshStandardMaterial({
       map: tex, transparent:true, depthWrite:true, roughness:.7, metalness:.02,
-      side: THREE.FrontSide, emissive:new THREE.Color(0x0a0a10), emissiveIntensity:.25
+      // 双面 + 贴图当自发光：挂件转到背面时也还是同一张脸，
+      // 不会因为法线朝外、漫反射为 0 而渲成一块黑
+      side: THREE.DoubleSide,
+      emissive: new THREE.Color(0xffffff), emissiveMap: tex, emissiveIntensity: .34
     });
   }
   State.charAspect = aspect || 1;
@@ -1619,17 +1631,8 @@ function setCharacterTexture(canvas, aspect, isPhoto){
     o._gildDrawn = -1;
     o.aspect = isPhoto ? State.charAspect : 1;
 
-    if (o.back){
-      o.back.visible = !!isPhoto;
-      if (isPhoto){
-        const bm = o.back.material;
-        if (bm.alphaMap !== charAlphaMap){ bm.alphaMap = charAlphaMap; bm.needsUpdate = true; }
-        o.backBase = avg.clone().multiplyScalar(0.94);
-        bm.color.copy(o.backBase);
-        bm.emissive.copy(avg).multiplyScalar(0.55);
-        bm.emissiveIntensity = 0.22;
-      }
-    }
+    // 双面贴图已经解决「背面发黑」，背板不再显示（避免与正面共面打架）
+    if (o.back) o.back.visible = false;
   });
   // 照片模式统一帽色
   hatMat.color.set(isPhoto ? 0xc9263a : 0xd8323f);
@@ -1849,14 +1852,21 @@ function applyGildLook(o){
     m.color.setHex(0xffffff);
     if (m.emissive.getHex() !== o.baseEmissive) m.emissive.setHex(o.baseEmissive);
     m.emissiveIntensity = o.baseEmissiveI;
-    if (o.back && o.back.visible && o.backBase) o.back.material.color.copy(o.backBase);
+    if (o.back && o.back.visible && o.backBase){
+      o.back.material.color.copy(o.backBase);
+      if (o.backEmissive && o.back.material.emissive) o.back.material.emissive.copy(o.backEmissive);
+    }
     return;
   }
   // 以星色为主、只留一点白，才不会糊成一团光
   m.color.copy(tint).multiplyScalar(0.80);
-  m.emissive.copy(tint);
+  if (m.emissiveMap) m.emissive.copy(tint).multiplyScalar(0.92);
+  else m.emissive.copy(tint);
   m.emissiveIntensity = (o.baseEmissiveI || 0.16) + 0.30*gv;
-  if (o.back && o.back.visible) o.back.material.color.copy(tint).multiplyScalar(0.72);
+  if (o.back && o.back.visible){
+    o.back.material.color.copy(tint).multiplyScalar(0.45);
+    if (o.back.material.emissive) o.back.material.emissive.copy(tint).multiplyScalar(0.88);
+  }
 }
 
 /* =========================================================
