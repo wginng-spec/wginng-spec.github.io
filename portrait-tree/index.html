@@ -312,6 +312,20 @@
           <input id="frameRange" type="range" min="35" max="100" value="62" step="1"
             style="width:100%;margin-top:8px;accent-color:#ffd479;height:4px;" />
         </div>
+        <div id="maskWrap" style="display:none;margin-top:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px;color:rgba(255,253,247,.72);">
+            <span>手动框选 · 只保留框内</span>
+            <button id="maskClear" class="btn-ghost" style="padding:4px 10px;font-size:11.5px;">清除框选</button>
+          </div>
+          <div style="display:flex;justify-content:center;margin-top:8px;">
+            <canvas id="maskCanvas" style="display:block;max-width:100%;max-height:240px;width:auto;height:auto;
+              border-radius:10px;cursor:crosshair;touch-action:none;
+              background:repeating-conic-gradient(#1a2131 0% 25%, #0d121c 0% 50%) 50%/18px 18px;"></canvas>
+          </div>
+          <div style="font-size:11.5px;color:rgba(255,253,247,.5);margin-top:6px;line-height:1.5;">
+            在图上拖出一个框（框内保留、框外抹掉）；框内拖动可移动，拖四角可缩放。用来去掉旁边的路人、桌面杂物。
+          </div>
+        </div>
         <div class="status" id="adminStatus">等待选择图片…</div>
         <div style="display:flex;gap:10px;margin-top:6px;">
           <button class="btn-primary" id="genBtn" style="flex:1">生成 3D 角色</button>
@@ -882,7 +896,7 @@ async function cutoutImage(img, useAI){
 }
 
 /* 从整幅抠像图里按「取景比例」裁出挂件画面（默认头部+肩） */
-function makeCharacterCanvas(base, box, frac){
+function makeCharacterCanvas(base, box, frac, exact){
   const w = base.width, h = base.height;
   const bw = box.maxX-box.minX, bh = box.maxY-box.minY;
 
@@ -907,7 +921,12 @@ function makeCharacterCanvas(base, box, frac){
   const f = clamp(frac, 0.25, 1);
   const slim = bh > bw*1.8 ? 0.70 : 1;      // 全身照按比例收一点，别把腿框进来
   let chh, cw, cx, cy;
-  if (bw > bh*1.02){
+  if (exact){
+    // 用户手动框过了：取景由他决定，这里不再二次裁切
+    chh = bh; cw = bw;
+    cx = (box.minX + box.maxX) / 2;
+    cy = (box.minY + box.maxY) / 2;
+  } else if (bw > bh*1.02){
     // 宽幅 / 俯脸特写（宠物、大头照）：主体本来就已经占满画面，直接取整个 bbox，
     // 再按 62% 二次裁切只会把脸切掉一半
     chh = bh;
@@ -925,7 +944,6 @@ function makeCharacterCanvas(base, box, frac){
   const y = clamp(cy-chh/2, 0, Math.max(0, h-chh));
   const cwI = Math.round(Math.min(cw, w)), chI = Math.round(Math.min(chh, h));
 
-  for (const el of []) {}
   const c = document.createElement('canvas'); c.width = cwI; c.height = chI;
   c.getContext('2d').drawImage(base, Math.round(x), Math.round(y), cwI, chI, 0, 0, cwI, chI);
   softenCrop(c);
@@ -2092,16 +2110,196 @@ fileInput.addEventListener('change', () => {
 
 let pendingCanvas = null, pendingAspect = 1, pendingDataUrl = null, lastCut = null;
 
+/* ---------- 手动框选：框外抹成透明，只留框内 ---------- */
+let mask = null;          // {x,y,w,h}，单位 = 抠像底图（base）像素
+let maskBase = null;      // 当前底图 canvas
+let maskDrag = null;      // 正在拖：{mode,start,orig}
+
+function maskStageInit(base){
+  maskBase = base;
+  mask = null;
+  const cv = $('maskCanvas');
+  cv.width = base.width; cv.height = base.height;
+  $('maskWrap').style.display = 'block';
+  drawMaskStage();
+}
+
+function drawMaskStage(){
+  const cv = $('maskCanvas');
+  if (!cv.width || !maskBase) return;
+  const g = cv.getContext('2d');
+  g.clearRect(0, 0, cv.width, cv.height);
+  g.drawImage(maskBase, 0, 0);
+  if (!mask) return;
+
+  const { x, y, w, h } = mask;
+  g.save();
+  g.fillStyle = 'rgba(4,6,12,.66)';
+  g.fillRect(0, 0, cv.width, y);
+  g.fillRect(0, y + h, cv.width, cv.height - y - h);
+  g.fillRect(0, y, x, h);
+  g.fillRect(x + w, y, cv.width - x - w, h);
+  g.restore();
+
+  g.strokeStyle = 'rgba(255,212,121,.95)';
+  g.lineWidth = Math.max(1, cv.width / 520);
+  g.setLineDash([cv.width / 55, cv.width / 85]);
+  g.strokeRect(x, y, w, h);
+  g.setLineDash([]);
+  const s = Math.max(3, cv.width / 42);
+  g.fillStyle = 'rgba(255,212,121,.95)';
+  for (const pt of [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]){
+    g.fillRect(pt[0] - s / 2, pt[1] - s / 2, s, s);
+  }
+}
+
+function maskPoint(e){
+  const cv = $('maskCanvas');
+  const r = cv.getBoundingClientRect();
+  const k = cv.width / Math.max(1, r.width);
+  return {
+    x: clamp((e.clientX - r.left) * k, 0, cv.width),
+    y: clamp((e.clientY - r.top) * k, 0, cv.height)
+  };
+}
+
+function makeRect(ax, ay, bx, by){
+  const W = maskBase.width, H = maskBase.height;
+  let x0 = clamp(Math.min(ax, bx), 0, W), x1 = clamp(Math.max(ax, bx), 0, W);
+  let y0 = clamp(Math.min(ay, by), 0, H), y1 = clamp(Math.max(ay, by), 0, H);
+  if (x1 - x0 < 6) x1 = Math.min(W, x0 + 6);
+  if (y1 - y0 < 6) y1 = Math.min(H, y0 + 6);
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+function maskHit(cx, cy){
+  if (!mask) return { mode: 'new' };
+  const { x, y, w, h } = mask;
+  const r = Math.max(10, Math.min(w, h) * 0.22);
+  const corners = [['nw', x, y], ['ne', x + w, y], ['sw', x, y + h], ['se', x + w, y + h]];
+  for (const c of corners){
+    if (Math.hypot(cx - c[1], cy - c[2]) < r) return { mode: c[0] };
+  }
+  if (cx > x && cx < x + w && cy > y && cy < y + h) return { mode: 'move' };
+  return { mode: 'new' };
+}
+
+// 框外抹掉 → 生成 masked 底图；bbox 交给 applyCrop 重算
+function applyMask(){
+  if (!lastCut) return;
+  if (!mask || !maskBase){
+    lastCut.masked = null; lastCut.maskedBox = undefined;
+    applyCrop(parseInt($('frameRange').value, 10) / 100);
+    return;
+  }
+  const b = document.createElement('canvas');
+  b.width = lastCut.base.width; b.height = lastCut.base.height;
+  const g = b.getContext('2d');
+  g.drawImage(lastCut.base, 0, 0);
+  g.globalCompositeOperation = 'destination-in';
+  g.fillStyle = '#fff';
+  g.fillRect(mask.x, mask.y, mask.w, mask.h);
+  lastCut.masked = b;
+  lastCut.maskedBox = undefined;      // 让 applyCrop 重算包围盒
+  applyCrop(parseInt($('frameRange').value, 10) / 100);
+}
+
+function bboxOfAlpha(cv){
+  const w = cv.width, h = cv.height;
+  const d = cv.getContext('2d').getImageData(0, 0, w, h).data;
+  let minX = w, maxX = -1, minY = h, maxY = -1;
+  for (let y = 0; y < h; y++){
+    const run = y * w;
+    for (let x = 0; x < w; x++){
+      if (d[(run + x) * 4 + 3] > 40){
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < 0) return null;
+  return { minX, minY, maxX, maxY };
+}
+
+$('maskCanvas').addEventListener('pointerdown', e => {
+  if (!maskBase) return;
+  const p = maskPoint(e);
+  const hit = maskHit(p.x, p.y);
+  maskDrag = { mode: hit.mode, start: p, orig: mask ? { ...mask } : null };
+  if (hit.mode === 'new') mask = makeRect(p.x, p.y, p.x + 1, p.y + 1);
+  $('maskCanvas').setPointerCapture(e.pointerId);
+  drawMaskStage();
+  e.preventDefault();
+});
+
+$('maskCanvas').addEventListener('pointermove', e => {
+  if (!maskDrag || !maskBase) return;
+  const p = maskPoint(e);
+  const S = maskDrag.start, o = maskDrag.orig;
+  if (maskDrag.mode === 'new'){
+    mask = makeRect(S.x, S.y, p.x, p.y);
+  } else if (maskDrag.mode === 'move'){
+    mask = {
+      x: clamp(o.x + (p.x - S.x), 0, maskBase.width - o.w),
+      y: clamp(o.y + (p.y - S.y), 0, maskBase.height - o.h),
+      w: o.w, h: o.h
+    };
+  } else {
+    let x0 = o.x, y0 = o.y, x1 = o.x + o.w, y1 = o.y + o.h;
+    if (maskDrag.mode.indexOf('n') >= 0) y0 = p.y;
+    if (maskDrag.mode.indexOf('s') >= 0) y1 = p.y;
+    if (maskDrag.mode.indexOf('w') >= 0) x0 = p.x;
+    if (maskDrag.mode.indexOf('e') >= 0) x1 = p.x;
+    mask = makeRect(x0, y0, x1, y1);
+  }
+  drawMaskStage();
+});
+
+function endMaskDrag(){
+  if (!maskDrag) return;
+  const wasNew = maskDrag.mode === 'new';
+  const orig = maskDrag.orig;
+  maskDrag = null;
+  // 误触（框太小）→ 还原成拖之前的样子
+  if (wasNew && mask && (mask.w < maskBase.width * 0.05 || mask.h < maskBase.height * 0.05)){
+    mask = orig;
+    drawMaskStage();
+    return;
+  }
+  drawMaskStage();
+  applyMask();
+}
+$('maskCanvas').addEventListener('pointerup', endMaskDrag);
+$('maskCanvas').addEventListener('pointercancel', endMaskDrag);
+
+$('maskClear').addEventListener('click', () => {
+  mask = null;
+  drawMaskStage();
+  applyMask();
+});
+
 function applyCrop(frac){
   if (!lastCut) return;
-  const made = makeCharacterCanvas(lastCut.base, lastCut.box, frac);
+  const src = lastCut.masked || lastCut.base;
+  let box;
+  if (lastCut.masked){
+    if (lastCut.maskedBox === undefined) lastCut.maskedBox = bboxOfAlpha(src);
+    box = lastCut.maskedBox;
+    if (!box){ setStatus('框选区域内没有内容，请重新框选', 'err'); return; }
+  } else {
+    box = lastCut.box;
+  }
+  const made = makeCharacterCanvas(src, box, frac, !!lastCut.masked);
   pendingCanvas = made.canvas;
   pendingAspect = made.aspect;
   pendingDataUrl = made.canvas.toDataURL('image/webp', 0.92);
   showPreview(pendingDataUrl);
   const label = lastCut.kind === 'ai' ? 'AI 抠像完成'
     : (lastCut.kind === 'local' ? '本地抠像完成 · 可拖动下方滑杆调整取景' : '未识别到清晰人物，已用椭圆柔边裁切');
-  setStatus(label, lastCut.kind === 'fallback' ? '' : 'ok');
+  const extra = lastCut.masked ? ' · 已按框选切掉框外（取景由框决定）' : '';
+  setStatus(label + extra, lastCut.kind === 'fallback' ? '' : 'ok');
 }
 
 function setStatus(msg, cls){
@@ -2121,6 +2319,7 @@ function handleFile(file){
     try{
       const r = await cutoutImage(img, useAI);
       lastCut = r;
+      maskStageInit(r.base);
       applyCrop(parseInt($('frameRange').value, 10)/100);
     }catch(e){
       setStatus('处理失败：' + (e.message || '未知错误'), 'err');
@@ -2477,6 +2676,7 @@ function boot(){
 
   window.__pt = { scene, camera, auraMesh, poleMesh, treeGroup, orns, TIERS, ornGroup, starColor,
     cutoutImage, makeCharacterCanvas, applyToTree, State,
+    get mask(){ return mask; }, get lastCut(){ return lastCut; }, get pendingCanvas(){ return pendingCanvas; },
     get snow(){ return { level: State.snowLevel, groundY, targetY: groundTargetY, visible: !!(snowGround && snowGround.visible), drops: snow ? snow.geometry.drawRange.count : -1 }; } };
   window.__diag = () => {
     const list = [];
