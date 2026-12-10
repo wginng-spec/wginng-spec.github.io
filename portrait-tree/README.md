@@ -52,6 +52,16 @@ python -m http.server 8000
 - 云端不可用（本地双击打开、或 Origin 不匹配）时自动降级为本机 localStorage，界面提示「留言只存在本机」
 - 快捷键：`Ctrl/⌘ + Enter` 发送
 
+## 镜像站行为（GitHub Pages，2026-12-10）
+
+`https://wginng-spec.github.io/portrait-tree/` 由另一个仓库（`wginng-spec.github.io` 的 `portrait-tree/` 子目录，`publish.sh` 复制产出），只作预览镜像：
+
+- 云服务端精确校验 Origin，镜像域名下的云端请求必被拦，所以镜像**不初始化云端**（零 403 请求）。
+- 左上角提示条「GitHub 镜像预览 · 最新形象与留言在主站 →」，点击跳主站。
+- 留言板在镜像下隐藏输入区，显示说明 + 「去主站看留言」按钮。
+- 后台状态行显示「镜像预览 · 形象以主站为准」。
+- `localhost` / `127.0.0.1` / `file://` 不判定为镜像，本地调试行为不变。
+
 ## 抠像策略（三级降级）
 
 1. MediaPipe Selfie Segmentation（需要能访问 Google CDN）

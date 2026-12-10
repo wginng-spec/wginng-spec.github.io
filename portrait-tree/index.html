@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
 <title>Portrait Tree — 人物 3D 圣诞装置</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"
+        onerror="window.__cloudSdkHeadFailed=true"></script>
 <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/selfie_segmentation.js"></script>
 <style>
@@ -485,19 +486,108 @@ const CLOUD_CFG = {
 let cloud = null;
 let remoteRow = null;
 let cloudBusy = false;
+let cloudErr = '';          // 云端不可用的真实原因（排查用，也显示在留言板提示里）
+let cloudBooted = false;    // 兜底加载流程是否已跑过
+let cloudWaiters = [];      // 云端就绪后要回调的动作（比如留言板正在等）
+
+/* jsdelivr 在国内 / 微信内置浏览器里经常连不上（会静默失败），这里按序兜底换源 */
+const CLOUD_SDK_URLS = [
+  'https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js',
+  'https://unpkg.com/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js'
+];
+
+function cloudSdkReady(){
+  return !!(window.WorkBuddyCloud && window.WorkBuddyCloud.createWorkBuddyCloud);
+}
+
+function loadScriptOnce(url, timeoutMs){
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    let done = false;
+    const finish = (ok, msg) => {
+      if (done) return;
+      done = true;
+      ok ? resolve(url) : reject(new Error(msg));
+    };
+    s.src = url;
+    s.async = true;
+    s.onload = () => finish(true);
+    s.onerror = () => finish(false, '加载失败 ' + url);
+    document.head.appendChild(s);
+    setTimeout(() => finish(false, '超时 ' + url), timeoutMs || 8000);
+  });
+}
+
+/* 依次尝试各源；已加载过就直接返回。镜像站不需要 SDK。 */
+async function ensureCloudSdk(){
+  if (cloudSdkReady()) return true;
+  if (IS_MIRROR) return false;
+  const urls = window.__cloudSdkHeadFailed ? CLOUD_SDK_URLS.slice().reverse() : CLOUD_SDK_URLS;
+  for (const u of urls){
+    if (cloudSdkReady()) return true;
+    try{ await loadScriptOnce(u); }catch(e){ cloudErr = e.message; }
+    if (cloudSdkReady()) return true;
+  }
+  return cloudSdkReady();
+}
 
 function initCloud(){
   if (IS_MIRROR){ cloud = null; return null; }
   try{
     const lib = window.WorkBuddyCloud;
-    if (!lib || !lib.createWorkBuddyCloud){ cloud = null; return null; }
+    if (!lib || !lib.createWorkBuddyCloud){
+      cloud = null;
+      cloudErr = cloudErr || '云端 SDK 未加载（网络/CDN 受限）';
+      return null;
+    }
     cloud = lib.createWorkBuddyCloud({
       endpoint: CLOUD_CFG.endpoint,
       oauthRelayBaseUrl: CLOUD_CFG.oauthRelayBaseUrl,
       publishableKey: CLOUD_CFG.publishableKey
     });
-  }catch(e){ cloud = null; }
+    cloudErr = '';
+  }catch(e){
+    cloud = null;
+    cloudErr = (e && e.message) ? e.message : String(e);
+  }
   return cloud;
+}
+
+/* 页面启动时用：SDK 没到就兜底加载，连上后补拉形象与留言 */
+async function cloudBoot(){
+  if (IS_MIRROR){ initCloud(); renderCloudStatus(); cloudBooted = true; return; }
+  if (!cloudSdkReady()){
+    gbSetHint('正在连接云端…', false);
+    await ensureCloudSdk();
+  }
+  cloudBooted = true;
+  initCloud();
+  renderCloudStatus();
+  if (cloud){
+    pullRemoteRole(true);
+  } else if (cloudErr){
+    console.warn('[cloud] 不可用：', cloudErr);
+    renderCloudStatus('云端未连接：' + cloudErr);
+  }
+  const waiters = cloudWaiters; cloudWaiters = [];
+  waiters.forEach(fn => { try{ fn(); }catch(e){} });
+}
+
+/* 手动重试（点留言板提示条触发） */
+async function cloudRetry(){
+  if (IS_MIRROR) return;
+  gbSetHint('正在重新连接云端…', false);
+  cloudErr = '';
+  window.__cloudSdkHeadFailed = false;
+  await ensureCloudSdk();
+  initCloud();
+  renderCloudStatus();
+  if (cloud){
+    await gbLoad();
+    pullRemoteRole(true);
+  } else {
+    gbSetHint('云端仍未连上（' + (cloudErr || 'SDK 加载失败') + '）· 点这里再试一次', true);
+  }
 }
 
 /* 从云端拉当前形象；没有记录就返回 null，页面继续用本机库 */
@@ -529,6 +619,13 @@ function applyRemoteRole(row, silent){
 
 /* 写云端：整张表只有 id=1 这一行，谁改谁覆盖 */
 async function pushRemoteRole(item, kind){
+  /* SDK 还在兜底加载（弱网/微信）时先等它就绪，别把「还没连上」当成「连不上」，
+     否则 admin 改完人物只存本机、游客端看不到 */
+  if (!cloud && !IS_MIRROR && !cloudBooted){
+    renderCloudStatus('正在连接云端…');
+    await ensureCloudSdk();
+    initCloud();
+  }
   if (!cloud){ renderCloudStatus('云端未连接，改动只在当前浏览器生效'); return false; }
   if (cloudBusy) return false;
   cloudBusy = true;
@@ -562,7 +659,7 @@ function renderCloudStatus(msg){
   if (!el) return;
   if (msg){ el.textContent = msg; el.className = 'status err'; return; }
   if (IS_MIRROR){ el.textContent = '镜像预览 · 形象以主站为准'; el.className = 'status'; return; }
-  if (!cloud){ el.textContent = '云端未连接 · 改动只在本机生效'; el.className = 'status'; return; }
+  if (!cloud) { el.textContent = '云端未连接 · 改动只在本机生效'; el.title = cloudErr || ''; el.className = 'status'; return; }
   if (remoteRow){
     let when = '';
     if (remoteRow.updated_at){
@@ -2675,7 +2772,12 @@ function gbSetHint(msg, err){
   if (!el) return;
   el.textContent = msg;
   el.classList.toggle('err', !!err);
+  el.title = err ? (cloudErr || '点这里重试') : '';
+  el.style.cursor = err ? 'pointer' : '';
+  el.style.textDecoration = err ? 'underline dotted' : '';
+  el.style.textUnderlineOffset = '3px';
 }
+function gbIfOpen(fn){ try{ if ($('gbModal').classList.contains('open')) fn(); }catch(e){} }
 function gbRender(){
   const box = $('gbList');
   box.innerHTML = '';
@@ -2703,6 +2805,14 @@ function gbRender(){
 }
 
 async function gbLoad(){
+  if (!cloud && !cloudBooted && !IS_MIRROR){
+    /* SDK 还在兜底加载：先别急着说「没人留言」，等云端就绪后自动刷新 */
+    GB.list = gbLocal();
+    gbSetHint('正在连接云端…', false);
+    gbRender();
+    if (!cloudWaiters.length) cloudWaiters.push(() => { gbIfOpen(gbLoad); });
+    return;
+  }
   if (cloud){
     try{
       const { data, error } = await cloud.database
@@ -2720,7 +2830,11 @@ async function gbLoad(){
     }catch(e){ console.warn('[guestbook] load', e); }
   }
   GB.list = gbLocal();
-  gbSetHint(cloud ? '云端读取失败，先显示本机留言' : '云端未连接 · 留言只存在本机', true);
+  if (cloud){
+    gbSetHint('云端读取失败，先显示本机留言 · 点这里重试', true);
+  } else {
+    gbSetHint('云端未连接 · 留言只存在本机（点这里重试连接）', true);
+  }
   gbRender();
 }
 
@@ -2757,6 +2871,7 @@ function gbEnterMirror(){
   try{ $('gbCompose').style.display = 'none'; }catch(e){}
   try{ $('gbSub').textContent = 'GitHub Pages 镜像预览 · 留言请到主站'; }catch(e){}
   gbSetHint('镜像预览 · 留言保存在主站', true);
+  try{ $('gbHint').style.cursor = 'default'; $('gbHint').style.textDecoration = 'none'; }catch(e){}
   const box = $('gbList');
   box.innerHTML = '';
   const d = document.createElement('div');
@@ -2776,10 +2891,16 @@ $('btnGuest').addEventListener('click', () => {
   $('gbModal').classList.add('open');
   if (IS_MIRROR){ gbEnterMirror(); return; }
   $('gbNick').value = (function(){ try{ return localStorage.getItem(GB_KEY_NICK) || ''; }catch(e){ return ''; } })();
-  gbSetHint('留言对所有访客可见', false);
+  gbSetHint(cloud ? '留言对所有访客可见' : (cloudBooted ? '正在准备留言板…' : '正在连接云端…'), false);
   $('gbList').innerHTML = '<div class="gb-empty">正在读取留言…</div>';
   gbLoad();
   setTimeout(() => { try{ $('gbText').focus(); }catch(e){} }, 280);
+});
+/* 断开云端时提示条可点：重连 + 重新拉取留言 */
+$('gbHint').addEventListener('click', () => {
+  if (!$('gbHint').classList.contains('err')) return;
+  if (IS_MIRROR) return;
+  cloudRetry();
 });
 $('gbText').addEventListener('input', () => { $('gbCount').textContent = $('gbText').value.length; });
 $('gbText').addEventListener('keydown', e => {
@@ -3021,9 +3142,8 @@ function boot(){
   }
 
   // 云端形象优先：有记录就覆盖本机库，保证所有人看到同一份最新形象
-  initCloud();
-  renderCloudStatus();
-  pullRemoteRole(true);
+  // （SDK 走 CDN，微信/国内网络可能被拦；cloudBoot 内部带换源兜底，连上后自动补拉形象与留言）
+  cloudBoot();
   if (IS_MIRROR){ const tag = $('mirrorTag'); if (tag) tag.classList.add('show'); }
 
   applySnowLevel(2, true);      // 默认中雪：飘雪 + 地面积雪
@@ -3033,6 +3153,7 @@ function boot(){
   window.__pt = { scene, camera, auraMesh, poleMesh, treeGroup, orns, TIERS, ornGroup, starColor,
     cutoutImage, makeCharacterCanvas, applyToTree, State, pushRemoteRole, pullRemoteRole,
     get cloud(){ return { ready: !!cloud, remote: remoteRow && remoteRow.role_name, charName: State.charName }; },
+    get cloudBoot(){ return { sdk: cloudSdkReady(), ready: !!cloud, booted: cloudBooted, err: cloudErr }; },
     gb: { load: gbLoad, send: gbSend, get list(){ return GB.list; } },
     get mask(){ return mask; }, get lastCut(){ return lastCut; }, get pendingCanvas(){ return pendingCanvas; },
     get snow(){ return { level: State.snowLevel, groundY, targetY: groundTargetY, visible: !!(snowGround && snowGround.visible), drops: snow ? snow.geometry.drawRange.count : -1 }; } };
