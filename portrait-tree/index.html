@@ -309,7 +309,7 @@
     <div class="sheet-head">
       <div>
         <h2>留言板</h2>
-        <p>不用登录，写个昵称就能留。所有人看到的是同一份。</p>
+        <p id="gbSub">不用登录，写个昵称就能留。所有人看到的是同一份。</p>
       </div>
       <button class="xbtn" data-close="gbModal">✕</button>
     </div>
@@ -2755,6 +2755,7 @@ async function gbSend(){
 /* 镜像站（GitHub Pages）不存留言：说明 + 跳主站 */
 function gbEnterMirror(){
   try{ $('gbCompose').style.display = 'none'; }catch(e){}
+  try{ $('gbSub').textContent = 'GitHub Pages 镜像预览 · 留言请到主站'; }catch(e){}
   gbSetHint('镜像预览 · 留言保存在主站', true);
   const box = $('gbList');
   box.innerHTML = '';
