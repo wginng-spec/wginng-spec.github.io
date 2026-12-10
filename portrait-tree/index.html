@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
 <title>Portrait Tree — 人物 3D 圣诞装置</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/selfie_segmentation.js"></script>
 <style>
@@ -85,6 +86,15 @@
   .hint{position:fixed;left:22px;bottom:26px;z-index:11;font-size:11.5px;color:rgba(255,253,247,.34);letter-spacing:.05em;line-height:1.9;}
   .hint b{color:rgba(255,223,125,.75);font-weight:500;}
 
+  /* 镜像站（GitHub Pages）提示条 */
+  #mirrorTag{position:fixed;top:74px;left:22px;z-index:12;display:none;align-items:center;
+    padding:7px 13px;border-radius:10px;font-size:11.5px;letter-spacing:.03em;text-decoration:none;
+    color:#ffe9ad;background:rgba(255,223,125,.1);border:1px solid rgba(255,223,125,.34);
+    backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);transition:.3s;}
+  #mirrorTag:hover{background:rgba(255,223,125,.2);border-color:rgba(255,223,125,.6);}
+  #mirrorTag.show{display:inline-flex;}
+  @media(max-width:760px){#mirrorTag{top:60px;left:12px;font-size:10.5px;padding:6px 10px;}}
+
   /* ---------- toast ---------- */
   #toast{
     position:fixed;left:50%;top:22px;transform:translate(-50%,-14px);z-index:40;
@@ -135,6 +145,41 @@
     color:var(--ink);font:inherit;font-size:12.5px;cursor:pointer;transition:.3s;
   }
   .btn-ghost:hover{background:rgba(255,255,255,.12);}
+  /* guestbook */
+  .gb{width:min(460px,100%);display:flex;flex-direction:column;max-height:min(86vh,760px);overflow:hidden;}
+  .gb .sheet-head{margin-bottom:14px;}
+  .gb-compose{flex:0 0 auto;}
+  .gb-row{display:flex;align-items:center;gap:10px;margin-bottom:8px;}
+  .gb-nick{flex:1;min-width:0;padding:9px 12px;border-radius:11px;font:inherit;font-size:13px;color:var(--ink);
+    background:rgba(0,0,0,.34);border:1px solid rgba(255,255,255,.14);outline:none;transition:.3s;}
+  .gb-nick:focus{border-color:rgba(255,223,125,.6);box-shadow:0 0 0 3px rgba(255,223,125,.12);}
+  .gb-count{font-size:11px;color:var(--ink-dim);flex:0 0 auto;font-variant-numeric:tabular-nums;}
+  .gb-count b{color:rgba(255,233,173,.9);font-weight:600;}
+  .gb-text{width:100%;min-height:78px;max-height:150px;resize:vertical;padding:11px 13px;border-radius:12px;
+    font:inherit;font-size:13.5px;line-height:1.65;color:var(--ink);background:rgba(0,0,0,.34);
+    border:1px solid rgba(255,255,255,.14);outline:none;transition:.3s;}
+  .gb-text:focus{border-color:rgba(255,223,125,.6);box-shadow:0 0 0 3px rgba(255,223,125,.12);}
+  .gb-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px;}
+  .gb-hint{font-size:11px;color:rgba(255,253,247,.4);line-height:1.5;}
+  .gb-hint.err{color:#ffabab;}
+  .gb-send{width:auto;margin-top:0;padding:10px 24px;flex:0 0 auto;font-size:13px;}
+  .gb-send:disabled{opacity:.55;cursor:default;transform:none;}
+  .gb-list{overflow:auto;display:flex;flex-direction:column;gap:9px;margin-top:14px;padding-right:4px;min-height:60px;}
+  .gb-empty{font-size:12.5px;color:rgba(255,253,247,.42);text-align:center;padding:24px 0;}
+  .gb-item{display:flex;gap:10px;padding:11px 12px;border-radius:14px;
+    background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.08);animation:rise .4s var(--ease-apple);}
+  .gb-av{width:30px;height:30px;border-radius:9px;flex:0 0 auto;display:grid;place-items:center;
+    font-size:12.5px;font-weight:700;color:#2b1d06;background:linear-gradient(160deg,#ffe9a8,#ec9e38);}
+  .gb-main{flex:1;min-width:0;}
+  .gb-top{display:flex;align-items:baseline;gap:8px;margin-bottom:3px;}
+  .gb-name{font-size:12.5px;font-weight:600;color:#ffe9ad;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .gb-time{font-size:10.5px;color:rgba(255,253,247,.34);flex:0 0 auto;margin-left:auto;}
+  .gb-body{font-size:13px;line-height:1.65;color:rgba(255,253,247,.86);word-break:break-word;white-space:pre-wrap;}
+
+  .gb-go{display:block;margin:16px auto 4px;width:max-content;padding:10px 20px;border-radius:12px;
+    text-decoration:none;font-size:12.5px;font-weight:600;color:#2b1d06;
+    background:linear-gradient(160deg,#ffe9a8,#ffd479 45%,#ec9e38);box-shadow:0 10px 22px rgba(236,158,56,.26);}
+
   .demo-hint{margin-top:14px;font-size:11.5px;color:rgba(255,253,247,.42);text-align:center;letter-spacing:.04em;}
 
   /* admin layout */
@@ -214,12 +259,19 @@
   </div>
 </header>
 
+<a id="mirrorTag" href="https://portrait-tree-06975.app.workbuddy.host/?sharecode=6KWERBFU3R" target="_blank" rel="noopener">
+  GitHub 镜像预览 · 最新形象与留言在主站 →
+</a>
+
 <div class="rail">
   <button class="gbtn" id="btnSound" title="声音">
     <svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M16 9a4 4 0 0 1 0 6"/></svg>
   </button>
   <button class="gbtn" id="btnSnap" title="截图">
     <svg viewBox="0 0 24 24"><path d="M4 8h3l2-2h6l2 2h3v11H4z"/><circle cx="12" cy="13.5" r="3.2"/></svg>
+  </button>
+  <button class="gbtn" id="btnGuest" title="留言板">
+    <svg viewBox="0 0 24 24"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H9l-4.5 3v-4.3A7.5 7.5 0 0 1 12.5 4 7.5 7.5 0 0 1 20 11.5z"/><path d="M9 11.5h.01M12.5 11.5h.01M16 11.5h.01"/></svg>
   </button>
   <button class="gbtn admin" id="btnAdmin" title="管理后台">
     <svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
@@ -250,6 +302,31 @@
 </div>
 
 <div id="toast"></div>
+
+<!-- ================= 游客留言板 ================= -->
+<div class="modal" id="gbModal">
+  <div class="sheet gb">
+    <div class="sheet-head">
+      <div>
+        <h2>留言板</h2>
+        <p>不用登录，写个昵称就能留。所有人看到的是同一份。</p>
+      </div>
+      <button class="xbtn" data-close="gbModal">✕</button>
+    </div>
+    <div class="gb-compose" id="gbCompose">
+      <div class="gb-row">
+        <input id="gbNick" class="gb-nick" maxlength="12" autocomplete="nickname" placeholder="昵称（不填就是匿名访客）" />
+        <span class="gb-count"><b id="gbCount">0</b>/200</span>
+      </div>
+      <textarea id="gbText" class="gb-text" maxlength="200" placeholder="说点什么…比如「这棵树也太可爱了」"></textarea>
+      <div class="gb-actions">
+        <span class="gb-hint" id="gbHint">留言对所有访客可见</span>
+        <button class="btn-primary gb-send" id="gbSend">发送</button>
+      </div>
+    </div>
+    <div class="gb-list" id="gbList"><div class="gb-empty">正在读取留言…</div></div>
+  </div>
+</div>
 
 <!-- ================= 登录 ================= -->
 <div class="modal" id="loginModal">
@@ -341,6 +418,7 @@
         <h3 style="margin-top:16px;">角色库</h3>
         <div class="lib" id="libGrid"></div>
         <div class="status" id="libStatus">默认可选 4 款原创形象</div>
+        <div class="status" id="cloudStatus">正在连接云端…</div>
       </div>
     </div>
   </div>
@@ -388,6 +466,116 @@ const State = {
   activeId:'d0',
   library:[]
 };
+
+/* =========================================================
+   1.5 · 云端共享形象（所有访客看到同一份最新形象）
+   ========================================================= */
+const MAIN_SITE = 'https://portrait-tree-06975.app.workbuddy.host/?sharecode=6KWERBFU3R';
+/* GitHub Pages 等非 WorkBuddy 域名 = 镜像预览：服务端精确校验 Origin，镜像我方请求必被拦，
+   所以干脆不连云端，形象/留言引导到主站（与个人站 guestbook.js 的 IS_MIRROR 处理一致） */
+const IS_MIRROR = location.hostname.indexOf('workbuddy.host') < 0 &&
+  location.hostname !== 'localhost' && location.hostname !== '127.0.0.1' &&
+  location.protocol !== 'file:';
+
+const CLOUD_CFG = {
+  endpoint: 'https://portrait-tree-06975.app.workbuddy.host',
+  oauthRelayBaseUrl: 'https://www.workbuddy.cn/v2/as/genie-baas/oauth',
+  publishableKey: 'wbpk_sSzOqwYzyD19mRIZhJwdKr_tCRH9QiFR1BqWq4FYR1hRt1lGHBmhhlw'
+};
+let cloud = null;
+let remoteRow = null;
+let cloudBusy = false;
+
+function initCloud(){
+  if (IS_MIRROR){ cloud = null; return null; }
+  try{
+    const lib = window.WorkBuddyCloud;
+    if (!lib || !lib.createWorkBuddyCloud){ cloud = null; return null; }
+    cloud = lib.createWorkBuddyCloud({
+      endpoint: CLOUD_CFG.endpoint,
+      oauthRelayBaseUrl: CLOUD_CFG.oauthRelayBaseUrl,
+      publishableKey: CLOUD_CFG.publishableKey
+    });
+  }catch(e){ cloud = null; }
+  return cloud;
+}
+
+/* 从云端拉当前形象；没有记录就返回 null，页面继续用本机库 */
+async function pullRemoteRole(silent){
+  if (!cloud) return null;
+  try{
+    const { data, error } = await cloud.database
+      .from('portrait_config')
+      .select('role_name,image_data,aspect,kind,updated_at')
+      .eq('id', 1)
+      .maybeSingle();
+    if (error){ renderCloudStatus('云端读取失败：' + (error.message || '未知错误')); return null; }
+    if (!data || !data.image_data){ renderCloudStatus(); return null; }
+    remoteRow = data;
+    applyRemoteRole(data, silent);
+    renderCloudStatus();
+    return data;
+  }catch(e){
+    renderCloudStatus('云端读取失败：' + (e.message || '网络异常'));
+    return null;
+  }
+}
+
+function applyRemoteRole(row, silent){
+  const isPhoto = (row.kind || 'photo') !== 'plush';
+  applyToTree({ name: row.role_name, dataUrl: row.image_data, type: isPhoto ? 'photo' : 'plush' }, silent);
+  if (isPhoto && row.aspect) State.charAspect = Number(row.aspect) || State.charAspect;
+}
+
+/* 写云端：整张表只有 id=1 这一行，谁改谁覆盖 */
+async function pushRemoteRole(item, kind){
+  if (!cloud){ renderCloudStatus('云端未连接，改动只在当前浏览器生效'); return false; }
+  if (cloudBusy) return false;
+  cloudBusy = true;
+  renderCloudStatus('正在同步到云端…');
+  const payload = {
+    id: 1,
+    role_name: item.name || '未命名形象',
+    image_data: item.dataUrl,
+    aspect: kind === 'plush' ? 1 : (State.charAspect || 1),
+    kind: kind || 'photo',
+    updated_at: new Date().toISOString()
+  };
+  try{
+    const { error } = await cloud.database
+      .from('portrait_config')
+      .upsert(payload, { onConflict: 'id' });
+    cloudBusy = false;
+    if (error){ renderCloudStatus('同步失败：' + (error.message || '未知错误')); return false; }
+    remoteRow = payload;
+    renderCloudStatus();
+    return true;
+  }catch(e){
+    cloudBusy = false;
+    renderCloudStatus('同步失败：' + (e.message || '网络异常'));
+    return false;
+  }
+}
+
+function renderCloudStatus(msg){
+  const el = $('cloudStatus');
+  if (!el) return;
+  if (msg){ el.textContent = msg; el.className = 'status err'; return; }
+  if (IS_MIRROR){ el.textContent = '镜像预览 · 形象以主站为准'; el.className = 'status'; return; }
+  if (!cloud){ el.textContent = '云端未连接 · 改动只在本机生效'; el.className = 'status'; return; }
+  if (remoteRow){
+    let when = '';
+    if (remoteRow.updated_at){
+      const d = new Date(remoteRow.updated_at);
+      if (!isNaN(d.getTime())) when = ' · ' + d.toLocaleString('zh-CN', { hour12: false });
+    }
+    el.textContent = '线上形象：' + remoteRow.role_name + when + '（所有人看到的就是这个）';
+    el.className = 'status ok';
+  } else {
+    el.textContent = '线上还没有形象 · 生成一次后全员同步';
+    el.className = 'status';
+  }
+}
 
 /* =========================================================
    2 · 程序化「软糖」贴图（默认形象）
@@ -2066,6 +2254,8 @@ if (sessionStorage.getItem('pt_admin') === '1') State.admin = true;
 function openAdmin(){
   $('adminModal').classList.add('open');
   renderLibrary();
+  renderCloudStatus();
+  pullRemoteRole(true);
 }
 
 $('logoutBtn').addEventListener('click', () => {
@@ -2352,6 +2542,10 @@ $('genBtn').addEventListener('click', () => {
   renderLibrary();
   saveLibrary();
   $('libStatus').textContent = '已生成「' + name + '」并应用到圣诞树';
+  pushRemoteRole(item, 'photo').then(ok => {
+    if (ok) toast('已同步到线上 · 其他人刷新即可看到「' + name + '」');
+    else toast('已应用到树，但云端同步失败，其他人暂时看不到');
+  });
 });
 
 $('applyBtn').addEventListener('click', () => {
@@ -2359,9 +2553,12 @@ $('applyBtn').addEventListener('click', () => {
   if (!item){ setStatus('角色库里还没有自定义角色', 'err'); return; }
   applyToTree(item);
   toast('已应用「' + item.name + '」');
+  pushRemoteRole(item, 'photo').then(ok => {
+    if (ok) toast('已同步到线上 · 其他人刷新即可看到「' + item.name + '」');
+  });
 });
 
-function applyToTree(item){
+function applyToTree(item, quiet){
   const img = new Image();
   img.onload = () => {
     const c = document.createElement('canvas');
@@ -2370,7 +2567,7 @@ function applyToTree(item){
     setCharacterTexture(c, c.width/c.height, item.type === 'photo');
     State.charName = item.name;
     orns.forEach(o => o.name = item.name);
-    toast('✨ 全树 ' + ORN_COUNT + ' 个挂件已换成「' + item.name + '」');
+    if (!quiet) toast('✨ 全树 ' + ORN_COUNT + ' 个挂件已换成「' + item.name + '」');
   };
   img.src = item.dataUrl;
 }
@@ -2394,6 +2591,9 @@ function renderLibrary(){
       renderLibrary();
       $('libStatus').textContent = '当前：' + s.name + '（默认形象）';
       toast('已切换到「' + s.name + '」');
+      pushRemoteRole({ name: s.name, dataUrl: plushCanvases[i].toDataURL('image/png') }, 'plush').then(ok => {
+        if (ok) toast('已同步到线上 · 其他人刷新即可看到「' + s.name + '」');
+      });
     });
     grid.appendChild(el);
   });
@@ -2417,7 +2617,14 @@ function renderLibrary(){
       $('libStatus').textContent = '已删除「' + item.name + '」';
     });
     el.appendChild(del);
-    el.addEventListener('click', () => { State.activeId = item.id; applyToTree(item); renderLibrary(); });
+    el.addEventListener('click', () => {
+      State.activeId = item.id;
+      applyToTree(item);
+      renderLibrary();
+      pushRemoteRole(item, 'photo').then(ok => {
+        if (ok) toast('已同步到线上 · 其他人刷新即可看到「' + item.name + '」');
+      });
+    });
     grid.appendChild(el);
   });
 }
@@ -2436,6 +2643,148 @@ function loadLibrary(){
     }
   }catch(e){}
 }
+
+/* =========================================================
+   10.5 · 游客留言板（免登录，云端共用一份）
+   ========================================================= */
+const GB_KEY_MSG = 'pt-gb-msg-v1';
+const GB_KEY_NICK = 'pt-gb-nick';
+const GB = { list: [] };
+
+function gbLocal(){
+  try{
+    const raw = localStorage.getItem(GB_KEY_MSG);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  }catch(e){ return []; }
+}
+function gbSaveLocal(list){
+  try{ localStorage.setItem(GB_KEY_MSG, JSON.stringify(list.slice(0,120))); }catch(e){}
+}
+function gbAgo(ts){
+  const d = Date.now() - (ts || 0);
+  if (!ts || d < 60000) return '刚刚';
+  if (d < 3600000) return Math.floor(d/60000) + ' 分钟前';
+  if (d < 86400000) return Math.floor(d/3600000) + ' 小时前';
+  if (d < 604800000) return Math.floor(d/86400000) + ' 天前';
+  const t = new Date(ts);
+  return (t.getMonth()+1) + '月' + t.getDate() + '日';
+}
+function gbSetHint(msg, err){
+  const el = $('gbHint');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.toggle('err', !!err);
+}
+function gbRender(){
+  const box = $('gbList');
+  box.innerHTML = '';
+  if (!GB.list.length){
+    const e = document.createElement('div');
+    e.className = 'gb-empty';
+    e.textContent = '还没有人留言，来抢第一个 ✨';
+    box.appendChild(e);
+    return;
+  }
+  GB.list.forEach(m => {
+    const it = document.createElement('div'); it.className = 'gb-item';
+    const av = document.createElement('div'); av.className = 'gb-av';
+    av.textContent = (m.nick || '匿').slice(0,1);
+    const main = document.createElement('div'); main.className = 'gb-main';
+    const top = document.createElement('div'); top.className = 'gb-top';
+    const nm = document.createElement('div'); nm.className = 'gb-name'; nm.textContent = m.nick || '匿名访客';
+    const tm = document.createElement('div'); tm.className = 'gb-time'; tm.textContent = gbAgo(m.ts);
+    top.appendChild(nm); top.appendChild(tm);
+    const bd = document.createElement('div'); bd.className = 'gb-body'; bd.textContent = m.text;
+    main.appendChild(top); main.appendChild(bd);
+    it.appendChild(av); it.appendChild(main);
+    box.appendChild(it);
+  });
+}
+
+async function gbLoad(){
+  if (cloud){
+    try{
+      const { data, error } = await cloud.database
+        .from('guestbook')
+        .select('id,nick,body,created_at')
+        .order('created_at', { ascending: false })
+        .limit(120);
+      if (!error && Array.isArray(data)){
+        GB.list = data.map(r => ({ id:'c'+r.id, nick:r.nick, text:r.body, ts:new Date(r.created_at).getTime() }));
+        gbSetHint('在线 · 留言对所有访客可见', false);
+        gbRender();
+        return;
+      }
+      if (error) console.warn('[guestbook] load', error);
+    }catch(e){ console.warn('[guestbook] load', e); }
+  }
+  GB.list = gbLocal();
+  gbSetHint(cloud ? '云端读取失败，先显示本机留言' : '云端未连接 · 留言只存在本机', true);
+  gbRender();
+}
+
+async function gbSend(){
+  const nick = ($('gbNick').value.trim() || '匿名访客').slice(0, 12);
+  const text = $('gbText').value.trim();
+  if (!text){ toast('先写一句话再发'); return; }
+  if (text.length > 200){ toast('留言最多 200 字'); return; }
+  const btn = $('gbSend');
+  btn.disabled = true;
+  try{ localStorage.setItem(GB_KEY_NICK, nick); }catch(e){}
+  let okCloud = false;
+  if (cloud){
+    try{
+      const { error } = await cloud.database.from('guestbook').insert({ nick, body: text });
+      if (error) console.warn('[guestbook] insert', error);
+      okCloud = !error;
+    }catch(e){ console.warn('[guestbook] insert', e); }
+  }
+  if (!okCloud){
+    const l = gbLocal();
+    l.unshift({ id:'m'+Date.now(), nick, text, ts:Date.now() });
+    gbSaveLocal(l);
+  }
+  $('gbText').value = '';
+  $('gbCount').textContent = '0';
+  btn.disabled = false;
+  toast(okCloud ? '留言已发布 · 所有访客都能看到 ✨' : '云端不可用 · 留言只存在本机');
+  gbLoad();
+}
+
+/* 镜像站（GitHub Pages）不存留言：说明 + 跳主站 */
+function gbEnterMirror(){
+  try{ $('gbCompose').style.display = 'none'; }catch(e){}
+  gbSetHint('镜像预览 · 留言保存在主站', true);
+  const box = $('gbList');
+  box.innerHTML = '';
+  const d = document.createElement('div');
+  d.className = 'gb-empty';
+  d.innerHTML = '这是 GitHub Pages 镜像，不保存留言。<br>留言和最新形象都在主站。';
+  box.appendChild(d);
+  const a = document.createElement('a');
+  a.className = 'gb-go';
+  a.href = MAIN_SITE;
+  a.target = '_blank';
+  a.rel = 'noopener';
+  a.textContent = '去主站看留言 →';
+  box.appendChild(a);
+}
+
+$('btnGuest').addEventListener('click', () => {
+  $('gbModal').classList.add('open');
+  if (IS_MIRROR){ gbEnterMirror(); return; }
+  $('gbNick').value = (function(){ try{ return localStorage.getItem(GB_KEY_NICK) || ''; }catch(e){ return ''; } })();
+  gbSetHint('留言对所有访客可见', false);
+  $('gbList').innerHTML = '<div class="gb-empty">正在读取留言…</div>';
+  gbLoad();
+  setTimeout(() => { try{ $('gbText').focus(); }catch(e){} }, 280);
+});
+$('gbText').addEventListener('input', () => { $('gbCount').textContent = $('gbText').value.length; });
+$('gbText').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)){ e.preventDefault(); gbSend(); }
+});
+$('gbSend').addEventListener('click', gbSend);
 
 /* =========================================================
    11 · 动画循环
@@ -2666,16 +3015,24 @@ function boot(){
   camDist = tDist + 2.5;
 
   if (State.library.length){
-    applyToTree(State.library[0]);
+    applyToTree(State.library[0], true);
     State.activeId = State.library[0].id;
   }
+
+  // 云端形象优先：有记录就覆盖本机库，保证所有人看到同一份最新形象
+  initCloud();
+  renderCloudStatus();
+  pullRemoteRole(true);
+  if (IS_MIRROR){ const tag = $('mirrorTag'); if (tag) tag.classList.add('show'); }
 
   applySnowLevel(2, true);      // 默认中雪：飘雪 + 地面积雪
   groundY = SNOW_LEVELS[2].ground;
   if (snowGround) snowGround.scale.y = groundY;
 
   window.__pt = { scene, camera, auraMesh, poleMesh, treeGroup, orns, TIERS, ornGroup, starColor,
-    cutoutImage, makeCharacterCanvas, applyToTree, State,
+    cutoutImage, makeCharacterCanvas, applyToTree, State, pushRemoteRole, pullRemoteRole,
+    get cloud(){ return { ready: !!cloud, remote: remoteRow && remoteRow.role_name, charName: State.charName }; },
+    gb: { load: gbLoad, send: gbSend, get list(){ return GB.list; } },
     get mask(){ return mask; }, get lastCut(){ return lastCut; }, get pendingCanvas(){ return pendingCanvas; },
     get snow(){ return { level: State.snowLevel, groundY, targetY: groundTargetY, visible: !!(snowGround && snowGround.visible), drops: snow ? snow.geometry.drawRange.count : -1 }; } };
   window.__diag = () => {
