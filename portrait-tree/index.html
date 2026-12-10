@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
 <title>Portrait Tree — 人物 3D 圣诞装置</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"
-        onerror="window.__cloudSdkHeadFailed=true"></script>
+<!-- 云端 SDK 放在本站同域：不再依赖 jsdelivr/unpkg（微信与国内网络经常连不上，会导致改了人物同步不出去） -->
+<script src="./cloud-sdk.js" onerror="window.__cloudSdkLocalFailed=true"></script>
 <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/selfie_segmentation.js"></script>
 <style>
@@ -490,9 +490,12 @@ let cloudErr = '';          // 云端不可用的真实原因（排查用，也�
 let cloudBooted = false;    // 兜底加载流程是否已跑过
 let cloudWaiters = [];      // 云端就绪后要回调的动作（比如留言板正在等）
 
-/* jsdelivr 在国内 / 微信内置浏览器里经常连不上（会静默失败），这里按序兜底换源 */
+/* SDK 优先同域（本站自带 cloud-sdk.js，站点能打开就一定加载得到）；
+   同域文件异常时再按序换 CDN 兜底 */
 const CLOUD_SDK_URLS = [
+  './cloud-sdk.js',
   'https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js',
+  'https://fastly.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js',
   'https://unpkg.com/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js'
 ];
 
@@ -522,7 +525,8 @@ function loadScriptOnce(url, timeoutMs){
 async function ensureCloudSdk(){
   if (cloudSdkReady()) return true;
   if (IS_MIRROR) return false;
-  const urls = window.__cloudSdkHeadFailed ? CLOUD_SDK_URLS.slice().reverse() : CLOUD_SDK_URLS;
+  let urls = CLOUD_SDK_URLS.slice();
+  if (window.__cloudSdkLocalFailed) urls = urls.filter(u => u.indexOf('cloud-sdk.js') < 0);
   for (const u of urls){
     if (cloudSdkReady()) return true;
     try{ await loadScriptOnce(u); }catch(e){ cloudErr = e.message; }
@@ -578,7 +582,7 @@ async function cloudRetry(){
   if (IS_MIRROR) return;
   gbSetHint('正在重新连接云端…', false);
   cloudErr = '';
-  window.__cloudSdkHeadFailed = false;
+  window.__cloudSdkLocalFailed = false;
   await ensureCloudSdk();
   initCloud();
   renderCloudStatus();
@@ -617,6 +621,41 @@ function applyRemoteRole(row, silent){
   if (isPhoto && row.aspect) State.charAspect = Number(row.aspect) || State.charAspect;
 }
 
+/* 缩图：手机照片抠像后常 1–3MB，直接上传容易超限或超时。
+   保留 PNG（人物是透明背景，转 JPEG 会变白底），长边缩到 640，通常 100–300KB */
+function shrinkPng(dataUrl, maxSide){
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      const w = img.naturalWidth || 1, h = img.naturalHeight || 1;
+      const scale = Math.min(1, maxSide / Math.max(w, h));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(w * scale));
+      c.height = Math.max(1, Math.round(h * scale));
+      const g = c.getContext('2d');
+      g.clearRect(0, 0, c.width, c.height);
+      g.drawImage(img, 0, 0, c.width, c.height);
+      try{ resolve(c.toDataURL('image/png')); }catch(e){ resolve(dataUrl); }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+async function prepareImage(dataUrl){
+  if (!dataUrl || dataUrl.slice(0, 5) !== 'data:') return dataUrl;
+  const bytes = () => Math.round((dataUrl.length || 0) * 0.75);
+  if (bytes() <= 400 * 1024) return dataUrl;
+  let out = await shrinkPng(dataUrl, 640);
+  if (out.length * 0.75 > 900 * 1024) out = await shrinkPng(dataUrl, 420);
+  return out;
+}
+function setSyncNote(msg, err){
+  try{
+    const el = $('libStatus');
+    if (el){ el.textContent = msg; el.style.color = err ? '#ff9c9c' : ''; }
+  }catch(e){}
+}
+
 /* 写云端：整张表只有 id=1 这一行，谁改谁覆盖 */
 async function pushRemoteRole(item, kind){
   /* SDK 还在兜底加载（弱网/微信）时先等它就绪，别把「还没连上」当成「连不上」，
@@ -626,32 +665,51 @@ async function pushRemoteRole(item, kind){
     await ensureCloudSdk();
     initCloud();
   }
-  if (!cloud){ renderCloudStatus('云端未连接，改动只在当前浏览器生效'); return false; }
-  if (cloudBusy) return false;
+  if (!cloud){
+    renderCloudStatus('云端未连接，改动只在当前浏览器生效');
+    setSyncNote('未同步：云端未连接（' + (cloudErr || '网络受限') + '）', true);
+    return false;
+  }
+  if (cloudBusy){
+    for (let i = 0; i < 20 && cloudBusy; i++) await new Promise(r => setTimeout(r, 300));
+    if (cloudBusy){ renderCloudStatus('上一次同步还在进行，请稍后再试'); return false; }
+  }
   cloudBusy = true;
+  const name = item.name || '未命名形象';
   renderCloudStatus('正在同步到云端…');
+  let imgData = item.dataUrl;
+  try{ if (kind !== 'plush') imgData = await prepareImage(item.dataUrl); }catch(e){ imgData = item.dataUrl; }
   const payload = {
     id: 1,
-    role_name: item.name || '未命名形象',
-    image_data: item.dataUrl,
+    role_name: name,
+    image_data: imgData,
     aspect: kind === 'plush' ? 1 : (State.charAspect || 1),
     kind: kind || 'photo',
     updated_at: new Date().toISOString()
   };
-  try{
-    const { error } = await cloud.database
-      .from('portrait_config')
-      .upsert(payload, { onConflict: 'id' });
-    cloudBusy = false;
-    if (error){ renderCloudStatus('同步失败：' + (error.message || '未知错误')); return false; }
-    remoteRow = payload;
-    renderCloudStatus();
-    return true;
-  }catch(e){
-    cloudBusy = false;
-    renderCloudStatus('同步失败：' + (e.message || '网络异常'));
+  let lastErr = null;
+  for (let attempt = 0; attempt < 3; attempt++){
+    try{
+      const { error } = await cloud.database
+        .from('portrait_config')
+        .upsert(payload, { onConflict: 'id' });
+      if (!error){ lastErr = null; break; }
+      lastErr = error;
+      if (error.code && /42501|DATABASE_42/.test(error.code)) break;  // 权限类错误不必重试
+    }catch(e){ lastErr = e; }
+    if (attempt < 2) await new Promise(r => setTimeout(r, 700 * (attempt + 1)));
+  }
+  cloudBusy = false;
+  if (lastErr){
+    const msg = lastErr.message || String(lastErr);
+    renderCloudStatus('同步失败：' + msg);
+    setSyncNote('同步失败：' + msg + ' · 其他人看不到这次修改（可关掉页面重新打开再试）', true);
     return false;
   }
+  remoteRow = payload;
+  renderCloudStatus();
+  setSyncNote('已同步到线上 · 其他人刷新即可看到「' + name + '」', false);
+  return true;
 }
 
 function renderCloudStatus(msg){
